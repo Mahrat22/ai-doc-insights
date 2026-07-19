@@ -1,0 +1,237 @@
+"""Claude API integration.
+
+This module defines a small abstraction (`DocumentAnalyzer`) between the web
+layer and the LLM provider, plus the concrete `ClaudeAnalyzer` implementation
+built on the official Anthropic SDK.
+
+Design goals:
+
+* The rest of the application depends only on the `DocumentAnalyzer` protocol,
+  so tests (and any future provider swap) can supply a fake implementation
+  without touching the network or requiring an API key.
+* Provider errors are translated into a small, stable exception hierarchy that
+  the HTTP layer maps onto status codes.
+* Transient failures (rate limits, timeouts, 5xx, connection drops) are retried
+  with exponential backoff and jitter. Non-retryable client errors fail fast.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from collections.abc import Callable
+from typing import Any, Protocol
+
+import anthropic
+import pydantic
+
+from app.config import DEFAULT_MODEL
+from app.schemas import AnalysisResult
+
+# --------------------------------------------------------------------------- #
+# Errors
+# --------------------------------------------------------------------------- #
+
+
+class AnalyzerError(Exception):
+    """Base class for all analysis failures."""
+
+
+class AnalyzerConfigurationError(AnalyzerError):
+    """The analyzer is not configured (e.g. missing ANTHROPIC_API_KEY)."""
+
+
+class AnalyzerRateLimitError(AnalyzerError):
+    """The provider rate-limited us and retries were exhausted."""
+
+
+class AnalyzerUnavailableError(AnalyzerError):
+    """The provider was unreachable or returned server errors repeatedly."""
+
+
+class AnalyzerResponseError(AnalyzerError):
+    """The provider responded, but the response could not be used."""
+
+
+# --------------------------------------------------------------------------- #
+# Abstraction
+# --------------------------------------------------------------------------- #
+
+
+class DocumentAnalyzer(Protocol):
+    """Anything that can turn document text into a structured analysis."""
+
+    def analyze(self, text: str, filename: str) -> AnalysisResult:
+        """Analyze document text and return a structured result.
+
+        Raises:
+            AnalyzerError: On any failure (see subclasses).
+        """
+        ...
+
+
+# --------------------------------------------------------------------------- #
+# Prompt
+# --------------------------------------------------------------------------- #
+
+SYSTEM_PROMPT = """\
+You are a document analysis engine. You receive the text of a document and \
+produce a structured analysis of it.
+
+Respond with a single JSON object and nothing else - no prose, no markdown \
+code fences. The JSON object must match this schema exactly:
+
+{
+  "summary": string,        // concise 2-4 sentence summary of the document
+  "key_points": string[],   // the 3-7 most important points, each one sentence
+  "sentiment": string,      // exactly one of: "positive", "neutral", "negative", "mixed"
+  "tone": string,           // 2-6 word description of the tone, e.g. "formal and technical"
+  "action_items": string[]  // concrete follow-up actions implied by the document;
+                            // empty array if there are none
+}
+
+Rules:
+- Base everything strictly on the document content; do not invent facts.
+- Write key points and action items as short, self-contained sentences.
+- Action items should be phrased as imperatives ("Schedule the follow-up review").
+- If the document suggests no actions, return an empty action_items array.
+"""
+
+
+def build_user_prompt(text: str, filename: str) -> str:
+    """Build the user message for a document analysis request."""
+    return (
+        f"Analyze the following document (filename: {filename}).\n\n"
+        f"<document>\n{text}\n</document>"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Claude implementation
+# --------------------------------------------------------------------------- #
+
+
+class ClaudeAnalyzer:
+    """`DocumentAnalyzer` implementation backed by the Anthropic Claude API.
+
+    The Anthropic client is created lazily so that the application can boot
+    (and its non-LLM endpoints can serve) without credentials; a missing key
+    only surfaces when an analysis is actually requested. A pre-built client
+    can be injected for testing.
+    """
+
+    def __init__(
+        self,
+        *,
+        model: str = DEFAULT_MODEL,
+        max_output_tokens: int = 4096,
+        max_attempts: int = 3,
+        base_delay: float = 1.0,
+        max_delay: float = 30.0,
+        client: anthropic.Anthropic | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._model = model
+        self._max_output_tokens = max_output_tokens
+        self._max_attempts = max(1, max_attempts)
+        self._base_delay = base_delay
+        self._max_delay = max_delay
+        self._client = client
+        self._sleep = sleep
+
+    # -- public API --------------------------------------------------------- #
+
+    def analyze(self, text: str, filename: str) -> AnalysisResult:
+        client = self._get_client()
+        last_error: AnalyzerError | None = None
+
+        for attempt in range(self._max_attempts):
+            try:
+                response = client.messages.create(
+                    model=self._model,
+                    max_tokens=self._max_output_tokens,
+                    system=SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": build_user_prompt(text, filename)}],
+                )
+                return self._parse_response(response)
+            except anthropic.RateLimitError as exc:
+                last_error = AnalyzerRateLimitError(f"Rate limited by the Claude API: {exc}")
+            except anthropic.APIConnectionError as exc:
+                # Includes APITimeoutError.
+                last_error = AnalyzerUnavailableError(f"Could not reach the Claude API: {exc}")
+            except anthropic.APIStatusError as exc:
+                if exc.status_code >= 500:
+                    last_error = AnalyzerUnavailableError(
+                        f"Claude API server error ({exc.status_code}): {exc.message}"
+                    )
+                else:
+                    # 4xx other than 429: our request is wrong; retrying won't help.
+                    raise AnalyzerResponseError(
+                        f"Claude API rejected the request ({exc.status_code}): {exc.message}"
+                    ) from exc
+
+            if attempt < self._max_attempts - 1:
+                self._sleep(self._backoff_delay(attempt))
+
+        assert last_error is not None  # loop always sets it before falling through
+        raise last_error
+
+    # -- internals ---------------------------------------------------------- #
+
+    def _get_client(self) -> anthropic.Anthropic:
+        if self._client is None:
+            try:
+                # The SDK resolves ANTHROPIC_API_KEY from the environment.
+                self._client = anthropic.Anthropic()
+            except anthropic.AnthropicError as exc:
+                raise AnalyzerConfigurationError(
+                    "Anthropic client is not configured. "
+                    "Set the ANTHROPIC_API_KEY environment variable."
+                ) from exc
+        return self._client
+
+    def _backoff_delay(self, attempt: int) -> float:
+        """Exponential backoff with full jitter: base * 2^attempt + U(0, 1)."""
+        delay = self._base_delay * (2.0**attempt) + random.uniform(0, 1)
+        return min(delay, self._max_delay)
+
+    def _parse_response(self, response: anthropic.types.Message) -> AnalysisResult:
+        if response.stop_reason == "refusal":
+            raise AnalyzerResponseError("The model declined to analyze this document.")
+        if response.stop_reason == "max_tokens":
+            raise AnalyzerResponseError(
+                "The model response was truncated (max_tokens reached). "
+                "Try a shorter document."
+            )
+
+        text = next(
+            (block.text for block in response.content if block.type == "text"),
+            None,
+        )
+        if text is None:
+            raise AnalyzerResponseError("The model returned no text content.")
+
+        try:
+            payload: Any = json.loads(_strip_code_fences(text))
+        except json.JSONDecodeError as exc:
+            raise AnalyzerResponseError(f"The model did not return valid JSON: {exc}") from exc
+
+        try:
+            return AnalysisResult.model_validate(payload)
+        except pydantic.ValidationError as exc:
+            raise AnalyzerResponseError(
+                f"The model's JSON did not match the expected schema: {exc}"
+            ) from exc
+
+
+def _strip_code_fences(text: str) -> str:
+    """Remove a wrapping markdown code fence if the model added one anyway."""
+    stripped = text.strip()
+    if stripped.startswith("```") and stripped.endswith("```"):
+        stripped = stripped[3:-3].strip()
+        # Drop an optional language tag such as "json" on the first line.
+        first_newline = stripped.find("\n")
+        if first_newline != -1 and stripped[:first_newline].strip().lower() in {"json", ""}:
+            stripped = stripped[first_newline + 1 :]
+    return stripped.strip()

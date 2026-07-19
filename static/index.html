@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Doc Insights</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">◆</span>
+      <div>
+        <h1>AI Doc Insights</h1>
+        <p class="tagline">Upload a document &middot; get a structured AI analysis</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel upload-panel">
+      <h2>Analyze a document</h2>
+      <div id="dropzone" class="dropzone" tabindex="0" role="button"
+           aria-label="Upload a document">
+        <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">
+          <path fill="currentColor"
+                d="M12 3l4.5 4.5-1.4 1.4L13 6.8V15h-2V6.8L8.9 8.9 7.5 7.5 12 3zM5 18h14v2H5v-2z"/>
+        </svg>
+        <p><strong>Drop a file here</strong> or click to browse</p>
+        <p class="hint">.txt, .md or .pdf &middot; up to 5&nbsp;MB</p>
+        <input type="file" id="file-input" accept=".txt,.md,.pdf" hidden />
+      </div>
+      <div id="status" class="status" hidden></div>
+
+      <div id="results" class="results" hidden>
+        <div class="results-header">
+          <h3 id="result-filename"></h3>
+          <span id="sentiment-badge" class="badge"></span>
+        </div>
+        <p id="result-meta" class="meta"></p>
+
+        <article class="card">
+          <h4>Summary</h4>
+          <p id="result-summary"></p>
+        </article>
+
+        <article class="card">
+          <h4>Key points</h4>
+          <ul id="result-key-points"></ul>
+        </article>
+
+        <article class="card">
+          <h4>Tone</h4>
+          <p id="result-tone"></p>
+        </article>
+
+        <article class="card">
+          <h4>Action items</h4>
+          <ul id="result-action-items" class="checklist"></ul>
+          <p id="no-actions" class="muted" hidden>No action items suggested.</p>
+        </article>
+      </div>
+    </section>
+
+    <aside class="panel history-panel">
+      <h2>History</h2>
+      <ul id="history-list" class="history-list"></ul>
+      <p id="history-empty" class="muted" hidden>No analyses yet.</p>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    Powered by the Claude API &middot; FastAPI backend &middot;
+    <a href="/docs" target="_blank" rel="noopener">API docs</a>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
