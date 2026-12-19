@@ -1,0 +1,44 @@
+{
+  "fields": [
+    {"name": "patient_id", "description": "The patient identifier, exactly as written."},
+    {"name": "visit_date", "description": "Date of the visit or call, exactly as written."},
+    {"name": "diagnosis", "description": "Main diagnosis from this visit: the name of the condition only, without remarks on severity or control."},
+    {"name": "medication", "description": "Name of the main prescription medicine the patient should take after this visit. Name only, no dose."},
+    {"name": "dose", "description": "Dose per intake of that medicine after this visit: number and unit only, for example '20 mg'."},
+    {"name": "blood_pressure", "description": "Blood pressure measured at this visit: the numbers only, for example '120/80'."},
+    {"name": "allergies", "description": "The substance the patient is allergic to. Null if the report does not name one."},
+    {"name": "follow_up_date", "description": "Date of the next booked visit, exactly as written. Null if none is booked."}
+  ],
+  "reports": {
+    "report_01.txt": {
+      "patient_id": ["TEST-001"],
+      "visit_date": ["2026-03-04"],
+      "diagnosis": ["Essential hypertension", "Hypertension"],
+      "medication": ["Amlodipine"],
+      "dose": ["10 mg"],
+      "blood_pressure": ["148/92", "148/92 mmHg"],
+      "allergies": ["Penicillin"],
+      "follow_up_date": ["2026-04-15"]
+    },
+    "report_02.txt": {
+      "patient_id": ["TEST-002"],
+      "visit_date": ["12 May 2026"],
+      "diagnosis": ["Streptococcal tonsillitis"],
+      "medication": ["Phenoxymethylpenicillin"],
+      "dose": ["800 mg"],
+      "blood_pressure": ["118/76", "118/76 mmHg"],
+      "allergies": null,
+      "follow_up_date": null
+    },
+    "report_03.txt": {
+      "patient_id": ["TEST-003"],
+      "visit_date": ["2026-06-22"],
+      "diagnosis": ["Type 2 diabetes mellitus", "Type 2 diabetes"],
+      "medication": ["Metformin"],
+      "dose": ["500 mg"],
+      "blood_pressure": null,
+      "allergies": null,
+      "follow_up_date": ["2026-09-21"]
+    }
+  }
+}

@@ -1,0 +1,20 @@
+LAKESIDE SAMPLE HEALTH CENTRE (fictional)
+Consultation summary
+
+Patient ID: TEST-002            Date of visit: 12 May 2026
+
+The patient attends with a three-day history of sore throat and fever. There
+is no cough. The patient's mother has type 2 diabetes; the patient does not.
+
+On examination: temperature 38.4 C, blood pressure 118/76 mmHg, swollen
+tonsils with white coating. Rapid strep test positive.
+
+Diagnosis: Streptococcal tonsillitis.
+
+Treatment: Phenoxymethylpenicillin 800 mg four times daily for 10 days.
+Paracetamol if needed for fever.
+
+No known drug allergies.
+
+No follow-up is booked. The patient is advised to return if symptoms have not
+improved within three days.

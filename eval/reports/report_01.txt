@@ -1,0 +1,20 @@
+NORTHFIELD TEST CLINIC (fictional)
+Outpatient visit note
+
+Patient ID: TEST-001
+Visit date: 2026-03-04
+Clinician: Dr. Example One
+
+Reason for visit: Routine follow-up of high blood pressure.
+
+Findings: Blood pressure 148/92 mmHg, pulse 72. No chest pain, no shortness
+of breath. Weight unchanged since the last visit.
+
+Assessment: Essential hypertension, not fully controlled.
+
+Plan: Amlodipine is increased from 5 mg to 10 mg once daily. The patient
+should record home readings twice a week.
+
+Allergies: Penicillin (skin rash).
+
+Follow-up: 2026-04-15 with blood pressure check.
