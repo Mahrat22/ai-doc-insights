@@ -50,16 +50,18 @@ def health() -> HealthResponse:
         503: {"model": ErrorResponse, "description": "Analyzer unavailable"},
     },
 )
-async def analyze_document(
+def analyze_document(
     file: UploadFile,
     settings: SettingsDep,
     analyzer: AnalyzerDep,
     store: StoreDep,
 ) -> AnalysisRecord:
     """Upload a document (.txt, .md or .pdf) and receive a structured analysis."""
+    # Deliberately a plain `def`: FastAPI runs it in a worker thread, so PDF parsing,
+    # the synchronous Claude call and the SQLite write never block the event loop.
     filename = file.filename or "upload"
 
-    data = await file.read()
+    data = file.file.read()
     if len(data) > settings.max_file_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
