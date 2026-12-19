@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
 
@@ -11,7 +11,6 @@ from app.analyzer import (
     AnalyzerConfigurationError,
     AnalyzerError,
     AnalyzerRateLimitError,
-    AnalyzerResponseError,
     AnalyzerUnavailableError,
     DocumentAnalyzer,
 )
@@ -32,33 +31,18 @@ AnalyzerDep = Annotated[DocumentAnalyzer, Depends(get_analyzer)]
 StoreDep = Annotated[AnalysisStore, Depends(get_store)]
 
 
-@router.get("/health", response_model=HealthResponse)
-def health() -> HealthResponse:
-    return HealthResponse(status="ok", version=app_package.__version__)
+DOCUMENT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    413: {"model": ErrorResponse, "description": "File or document too large"},
+    415: {"model": ErrorResponse, "description": "Unsupported file type"},
+    422: {"model": ErrorResponse, "description": "Document could not be parsed"},
+    429: {"model": ErrorResponse, "description": "Upstream rate limit"},
+    502: {"model": ErrorResponse, "description": "Analysis failed upstream"},
+    503: {"model": ErrorResponse, "description": "Analyzer unavailable"},
+}
 
 
-@router.post(
-    "/analyze",
-    response_model=AnalysisRecord,
-    status_code=status.HTTP_201_CREATED,
-    responses={
-        413: {"model": ErrorResponse, "description": "File or document too large"},
-        415: {"model": ErrorResponse, "description": "Unsupported file type"},
-        422: {"model": ErrorResponse, "description": "Document could not be parsed"},
-        429: {"model": ErrorResponse, "description": "Upstream rate limit"},
-        502: {"model": ErrorResponse, "description": "Analysis failed upstream"},
-        503: {"model": ErrorResponse, "description": "Analyzer unavailable"},
-    },
-)
-def analyze_document(
-    file: UploadFile,
-    settings: SettingsDep,
-    analyzer: AnalyzerDep,
-    store: StoreDep,
-) -> AnalysisRecord:
-    """Upload a document (.txt, .md or .pdf) and receive a structured analysis."""
-    # Deliberately a plain `def`: FastAPI runs it in a worker thread, so PDF parsing,
-    # the synchronous Claude call and the SQLite write never block the event loop.
+def _read_document(file: UploadFile, settings: Settings) -> tuple[str, str]:
+    """Return the filename and extracted text of an upload, enforcing the size limits."""
     filename = file.filename or "upload"
 
     data = file.file.read()
@@ -88,18 +72,46 @@ def analyze_document(
             ),
         )
 
+    return filename, text
+
+
+def _upstream_http_error(exc: AnalyzerError) -> HTTPException:
+    """Map an analyzer failure onto the HTTP status the client should see."""
+    if isinstance(exc, AnalyzerRateLimitError):
+        code = status.HTTP_429_TOO_MANY_REQUESTS
+    elif isinstance(exc, (AnalyzerConfigurationError, AnalyzerUnavailableError)):
+        code = status.HTTP_503_SERVICE_UNAVAILABLE
+    else:
+        code = status.HTTP_502_BAD_GATEWAY
+    return HTTPException(status_code=code, detail=str(exc))
+
+
+@router.get("/health", response_model=HealthResponse)
+def health() -> HealthResponse:
+    return HealthResponse(status="ok", version=app_package.__version__)
+
+
+@router.post(
+    "/analyze",
+    response_model=AnalysisRecord,
+    status_code=status.HTTP_201_CREATED,
+    responses=DOCUMENT_ERROR_RESPONSES,
+)
+def analyze_document(
+    file: UploadFile,
+    settings: SettingsDep,
+    analyzer: AnalyzerDep,
+    store: StoreDep,
+) -> AnalysisRecord:
+    """Upload a document (.txt, .md or .pdf) and receive a structured analysis."""
+    # Deliberately a plain `def`: FastAPI runs it in a worker thread, so PDF parsing,
+    # the synchronous Claude call and the SQLite write never block the event loop.
+    filename, text = _read_document(file, settings)
+
     try:
         result = analyzer.analyze(text, filename)
-    except AnalyzerRateLimitError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
-        ) from exc
-    except (AnalyzerConfigurationError, AnalyzerUnavailableError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
-    except (AnalyzerResponseError, AnalyzerError) as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except AnalyzerError as exc:
+        raise _upstream_http_error(exc) from exc
 
     return store.save(filename=filename, char_count=len(text), result=result)
 
