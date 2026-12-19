@@ -206,6 +206,93 @@ class TestResponseValidation:
             analyzer.analyze("text", "a.txt")
 
 
+class TestInvalidOutputRetry:
+    """Invalid model output gets one corrective follow-up, within max_attempts."""
+
+    @staticmethod
+    def scripted(*replies: Any) -> tuple[Any, list[list[dict[str, Any]]]]:
+        """A fake `create` that plays back replies and records each request's messages."""
+        queue = list(replies)
+        requests: list[list[dict[str, Any]]] = []
+
+        def create(**kwargs: Any) -> Any:
+            requests.append(list(kwargs["messages"]))
+            reply = queue.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return make_response(reply)
+
+        return create, requests
+
+    def test_bad_json_then_good_json_succeeds(self):
+        create, requests = self.scripted("this is not json", json.dumps(GOOD_PAYLOAD))
+        sleeps: list[float] = []
+        analyzer = ClaudeAnalyzer(client=make_sdk_client(create), sleep=sleeps.append)
+
+        result = analyzer.analyze("Some document text", "a.txt")
+
+        assert result.summary == GOOD_PAYLOAD["summary"]
+        assert len(requests) == 2
+        original, bad_reply, correction = requests[1]
+        assert original == requests[0][0]
+        assert bad_reply["role"] == "assistant"
+        assert bad_reply["content"][0].text == "this is not json"
+        assert correction["role"] == "user"
+        assert "Expecting value: line 1 column 1" in correction["content"]
+        assert sleeps == []  # nothing is overloaded, so there is nothing to wait for
+
+    def test_schema_error_is_sent_back_to_the_model(self):
+        bad = json.dumps(dict(GOOD_PAYLOAD, sentiment="ecstatic"))
+        create, requests = self.scripted(bad, json.dumps(GOOD_PAYLOAD))
+
+        assert analyzer_with(create).analyze("text", "a.txt").sentiment == "neutral"
+        correction = requests[1][-1]["content"]
+        assert "sentiment" in correction
+        assert "'positive', 'neutral', 'negative' or 'mixed'" in correction
+
+    def test_bad_twice_fails(self):
+        create, requests = self.scripted("nope", "still nope", json.dumps(GOOD_PAYLOAD))
+        with pytest.raises(AnalyzerResponseError, match="valid JSON"):
+            analyzer_with(create, max_attempts=3).analyze("text", "a.txt")
+        assert len(requests) == 2  # one correction only, even with an attempt left
+
+    def test_correction_counts_towards_max_attempts(self):
+        create, requests = self.scripted("nope", json.dumps(GOOD_PAYLOAD))
+        with pytest.raises(AnalyzerResponseError, match="valid JSON"):
+            analyzer_with(create, max_attempts=1).analyze("text", "a.txt")
+        assert len(requests) == 1
+
+    def test_transient_error_and_correction_share_the_budget(self):
+        create, requests = self.scripted(rate_limit_error(), "nope", json.dumps(GOOD_PAYLOAD))
+        result = analyzer_with(create, max_attempts=3).analyze("text", "a.txt")
+        assert result.sentiment == "neutral"
+        assert [len(messages) for messages in requests] == [1, 1, 3]
+
+    def test_correction_survives_a_transient_error(self):
+        create, requests = self.scripted("nope", server_error(), json.dumps(GOOD_PAYLOAD))
+        result = analyzer_with(create, max_attempts=3).analyze("text", "a.txt")
+        assert result.sentiment == "neutral"
+        assert [len(messages) for messages in requests] == [1, 3, 3]
+
+    def test_blank_reply_is_not_echoed_back(self):
+        # The API rejects empty text blocks, so only the correction is added.
+        create, requests = self.scripted("", json.dumps(GOOD_PAYLOAD))
+        analyzer_with(create).analyze("text", "a.txt")
+        assert [message["role"] for message in requests[1]] == ["user", "user"]
+
+    @pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])
+    def test_refusal_and_truncation_are_not_retried(self, stop_reason: str):
+        attempts: list[int] = []
+
+        def create(**_: Any) -> Any:
+            attempts.append(1)
+            return make_response("{", stop_reason=stop_reason)
+
+        with pytest.raises(AnalyzerResponseError):
+            analyzer_with(create).analyze("text", "a.txt")
+        assert len(attempts) == 1
+
+
 class TestConfiguration:
     def test_missing_credentials_surface_cleanly(self, monkeypatch: pytest.MonkeyPatch):
         def raise_missing_key(*args: Any, **kwargs: Any) -> Any:

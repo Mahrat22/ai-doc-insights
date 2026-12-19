@@ -13,6 +13,9 @@ Design goals:
   the HTTP layer maps onto status codes.
 * Transient failures (rate limits, timeouts, 5xx, connection drops) are retried
   with exponential backoff and jitter. Non-retryable client errors fail fast.
+* Output that is not valid JSON or fails schema validation gets one corrective
+  follow-up that quotes the exact error. Both kinds of retry share one budget,
+  `max_attempts`.
 """
 
 from __future__ import annotations
@@ -52,6 +55,10 @@ class AnalyzerUnavailableError(AnalyzerError):
 
 class AnalyzerResponseError(AnalyzerError):
     """The provider responded, but the response could not be used."""
+
+
+class InvalidModelOutputError(AnalyzerResponseError):
+    """The model replied, but not with JSON matching the expected schema."""
 
 
 # --------------------------------------------------------------------------- #
@@ -107,6 +114,15 @@ def build_user_prompt(text: str, filename: str) -> str:
     )
 
 
+def build_correction_prompt(error: InvalidModelOutputError) -> str:
+    """Build the follow-up message asking the model to fix an invalid reply."""
+    return (
+        f"Your previous reply could not be used.\n\n{error}\n\n"
+        "Reply again with the corrected JSON object only - no prose, no markdown "
+        "code fences."
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Claude implementation
 # --------------------------------------------------------------------------- #
@@ -144,6 +160,10 @@ class ClaudeAnalyzer:
 
     def analyze(self, text: str, filename: str) -> AnalysisResult:
         client = self._get_client()
+        messages: list[anthropic.types.MessageParam] = [
+            {"role": "user", "content": build_user_prompt(text, filename)}
+        ]
+        correction_sent = False
         last_error: AnalyzerError | None = None
 
         for attempt in range(self._max_attempts):
@@ -152,9 +172,8 @@ class ClaudeAnalyzer:
                     model=self._model,
                     max_tokens=self._max_output_tokens,
                     system=SYSTEM_PROMPT,
-                    messages=[{"role": "user", "content": build_user_prompt(text, filename)}],
+                    messages=messages,
                 )
-                return self._parse_response(response)
             except anthropic.RateLimitError as exc:
                 last_error = AnalyzerRateLimitError(f"Rate limited by the Claude API: {exc}")
             except anthropic.APIConnectionError as exc:
@@ -170,6 +189,15 @@ class ClaudeAnalyzer:
                     raise AnalyzerResponseError(
                         f"Claude API rejected the request ({exc.status_code}): {exc.message}"
                     ) from exc
+            else:
+                try:
+                    return self._parse_response(response)
+                except InvalidModelOutputError as exc:
+                    if correction_sent or attempt == self._max_attempts - 1:
+                        raise
+                    messages += _correction_turns(response, exc)
+                    correction_sent = True
+                    continue  # nothing is overloaded, so no backoff
 
             if attempt < self._max_attempts - 1:
                 self._sleep(self._backoff_delay(attempt))
@@ -215,14 +243,29 @@ class ClaudeAnalyzer:
         try:
             payload: Any = json.loads(_strip_code_fences(text))
         except json.JSONDecodeError as exc:
-            raise AnalyzerResponseError(f"The model did not return valid JSON: {exc}") from exc
+            raise InvalidModelOutputError(
+                f"The model did not return valid JSON: {exc}"
+            ) from exc
 
         try:
             return AnalysisResult.model_validate(payload)
         except pydantic.ValidationError as exc:
-            raise AnalyzerResponseError(
+            raise InvalidModelOutputError(
                 f"The model's JSON did not match the expected schema: {exc}"
             ) from exc
+
+
+def _correction_turns(
+    response: anthropic.types.Message, error: InvalidModelOutputError
+) -> list[anthropic.types.MessageParam]:
+    """The turns that show the model its invalid reply and what was wrong with it."""
+    correction: anthropic.types.MessageParam = {
+        "role": "user",
+        "content": build_correction_prompt(error),
+    }
+    if any(block.type == "text" and not block.text.strip() for block in response.content):
+        return [correction]  # the API rejects empty text blocks, so don't echo one
+    return [{"role": "assistant", "content": response.content}, correction]
 
 
 def _strip_code_fences(text: str) -> str:
