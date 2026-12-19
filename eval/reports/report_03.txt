@@ -1,16 +1,24 @@
-HILLCREST DEMO PRACTICE (fictional)
-Telephone consultation
+HILLCREST DEMO HAIR CLINIC (fictional)
+Hair transplant consultation note
 
 Patient ID: TEST-003
-Call date: 2026-06-22
+Consultation date: 2026-06-22
+Clinician: Dr. Example Three
 
-The patient phones about recent blood results. HbA1c was 58 mmol/mol, up from
-51 mmol/mol in December. The patient feels well. Because this was a telephone
-call, no physical examination was done and no vital signs were taken.
+Reason for visit: The patient wants more density at the hairline and crown.
 
-Assessment: Type 2 diabetes mellitus with rising HbA1c.
+History: One previous hair transplant in 2019 at another clinic, where 1,800
+grafts were placed in the hairline. The hair loss was graded Norwood III at
+that time. The patient used minoxidil 5% until 2024 and stopped because of
+scalp irritation.
 
-Plan: The patient stopped taking gliclazide in January because of low blood
-sugar and should not restart it. Start metformin 500 mg twice daily with food.
+Examination: Hair loss has progressed to Norwood IV. The donor area is the
+occipital scalp, with good density and a thin scar from the 2019 procedure.
 
-Next appointment: 2026-09-21, with new blood tests one week before.
+Plan: FUE procedure with 2,400 grafts, 900 to the hairline and 1,500 to the
+crown. Continue finasteride 1 mg once daily. Do not restart minoxidil.
+
+Allergies: Latex (contact rash). Latex-free gloves must be used.
+
+The surgery is not booked yet. The patient will call the clinic after
+thinking it over.

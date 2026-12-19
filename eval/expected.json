@@ -7,7 +7,12 @@
     {"name": "dose", "description": "Dose per intake of that medicine after this visit: number and unit only, for example '20 mg'."},
     {"name": "blood_pressure", "description": "Blood pressure measured at this visit: the numbers only, for example '120/80'."},
     {"name": "allergies", "description": "The substance the patient is allergic to. Null if the report does not name one."},
-    {"name": "follow_up_date", "description": "Date of the next booked visit, exactly as written. Null if none is booked."}
+    {"name": "follow_up_date", "description": "Date of the next booked visit, exactly as written. Null if none is booked."},
+    {"name": "norwood_stage", "description": "Current Norwood stage of the hair loss: the stage only, for example 'II'."},
+    {"name": "donor_area", "description": "Area of the scalp the grafts will be taken from."},
+    {"name": "graft_count", "description": "Total number of grafts planned for the upcoming procedure: the number only."},
+    {"name": "previous_transplant", "description": "Year of the most recent earlier hair transplant: the year only. Null if there was none."},
+    {"name": "surgery_date", "description": "Booked date of the upcoming surgery, exactly as written. Null if it is not booked."}
   ],
   "reports": {
     "report_01.txt": {
@@ -33,12 +38,14 @@
     "report_03.txt": {
       "patient_id": ["TEST-003"],
       "visit_date": ["2026-06-22"],
-      "diagnosis": ["Type 2 diabetes mellitus", "Type 2 diabetes"],
-      "medication": ["Metformin"],
-      "dose": ["500 mg"],
-      "blood_pressure": null,
-      "allergies": null,
-      "follow_up_date": ["2026-09-21"]
+      "norwood_stage": ["IV", "Norwood IV", "Stage IV", "Norwood stage IV"],
+      "donor_area": ["Occipital scalp", "The occipital scalp", "Occipital"],
+      "graft_count": ["2,400", "2400", "2,400 grafts", "2400 grafts"],
+      "medication": ["Finasteride"],
+      "dose": ["1 mg"],
+      "allergies": ["Latex"],
+      "previous_transplant": ["2019"],
+      "surgery_date": null
     }
   }
 }

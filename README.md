@@ -203,7 +203,9 @@ mypy            # strict type check (app/)
 
 ### Extraction eval
 
-`eval/` holds three short, fictional clinic-style reports with expected answers.
+`eval/` holds three short, fictional clinic-style reports with expected answers,
+including a hair transplant consultation. Each contains traps, such as an earlier
+graft count next to the planned one, or a medicine the patient has stopped taking.
 The script runs the same code as `/api/extract` against the real API and prints
 the accuracy per field and the share of returned values that were verified:
 

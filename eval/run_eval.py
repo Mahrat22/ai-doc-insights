@@ -6,8 +6,9 @@ of the test suite or CI:
 
     python eval/run_eval.py
 
-Expected answers live in `expected.json`: each field has a list of accepted
-spellings, or null when the report does not state the value.
+Expected answers live in `expected.json`. Each report is asked only for the
+fields listed under it; a field has a list of accepted spellings, or null when
+the report does not state the value.
 """
 
 from __future__ import annotations
@@ -51,14 +52,17 @@ def run(extractor: FieldExtractor) -> bool:
     specs = FieldSpecList.model_validate(data["fields"]).root
     reports: dict[str, dict[str, list[str] | None]] = data["reports"]
 
-    correct = {spec.name: 0 for spec in specs}
+    asked = {spec.name: sum(spec.name in report for report in reports.values()) for spec in specs}
+    correct = dict.fromkeys(asked, 0)
     returned = verified = failed_reports = 0
 
     for filename, expected in reports.items():
         print(filename)
         text = extract_text(filename, (EVAL_DIR / "reports" / filename).read_bytes())
         try:
-            fields = extract_verified_fields(extractor, text, filename, specs)
+            fields = extract_verified_fields(
+                extractor, text, filename, [spec for spec in specs if spec.name in expected]
+            )
         except AnalyzerError as exc:
             failed_reports += 1
             print(f"  FAILED, all fields counted as wrong: {exc}")
@@ -75,8 +79,8 @@ def run(extractor: FieldExtractor) -> bool:
 
     print("\nAccuracy per field")
     for name, count in correct.items():
-        print(f"  {name:<16}{_share(count, len(reports))}")
-    print(f"  {'all fields':<16}{_share(sum(correct.values()), len(reports) * len(specs))}")
+        print(f"  {name:<21}{_share(count, asked[name])}")
+    print(f"  {'all fields':<21}{_share(sum(correct.values()), sum(asked.values()))}")
     print(f"\nVerified values: {_share(verified, returned)}")
     print("(share of non-null values whose quote was found; null answers have no quote to check)")
     return failed_reports == 0
