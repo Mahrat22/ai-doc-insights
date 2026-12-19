@@ -303,3 +303,17 @@ class TestConfiguration:
         with pytest.raises(AnalyzerConfigurationError, match="ANTHROPIC_API_KEY"):
             analyzer.analyze("text", "a.txt")
 
+    def test_missing_credentials_reported_at_request_time(self):
+        # Newer SDK versions build a client without a key and fail on first use.
+        def create(**_: Any) -> Any:
+            raise TypeError('"Could not resolve authentication method. Expected one of ..."')
+
+        with pytest.raises(AnalyzerConfigurationError, match="ANTHROPIC_API_KEY"):
+            analyzer_with(create).analyze("text", "a.txt")
+
+    def test_other_type_errors_are_not_hidden(self):
+        def create(**_: Any) -> Any:
+            raise TypeError("unexpected keyword argument")
+
+        with pytest.raises(TypeError, match="unexpected keyword"):
+            analyzer_with(create).analyze("text", "a.txt")

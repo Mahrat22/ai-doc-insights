@@ -33,6 +33,10 @@ from app.schemas import AnalysisResult, FieldSpec, ModelExtraction, ModelField
 
 T = TypeVar("T")
 
+MISSING_KEY_MESSAGE = (
+    "Anthropic client is not configured. Set the ANTHROPIC_API_KEY environment variable."
+)
+
 # --------------------------------------------------------------------------- #
 # Errors
 # --------------------------------------------------------------------------- #
@@ -253,6 +257,12 @@ class ClaudeAnalyzer:
                     system=system,
                     messages=messages,
                 )
+            except TypeError as exc:
+                # Newer SDKs accept a missing key at construction and only
+                # complain here, with a bare TypeError.
+                if "authentication method" not in str(exc):
+                    raise
+                raise AnalyzerConfigurationError(MISSING_KEY_MESSAGE) from exc
             except anthropic.RateLimitError as exc:
                 last_error = AnalyzerRateLimitError(f"Rate limited by the Claude API: {exc}")
             except anthropic.APIConnectionError as exc:
@@ -290,10 +300,7 @@ class ClaudeAnalyzer:
                 # The SDK resolves ANTHROPIC_API_KEY from the environment.
                 self._client = anthropic.Anthropic()
             except anthropic.AnthropicError as exc:
-                raise AnalyzerConfigurationError(
-                    "Anthropic client is not configured. "
-                    "Set the ANTHROPIC_API_KEY environment variable."
-                ) from exc
+                raise AnalyzerConfigurationError(MISSING_KEY_MESSAGE) from exc
         return self._client
 
     def _backoff_delay(self, attempt: int) -> float:
