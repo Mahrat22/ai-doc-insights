@@ -13,11 +13,13 @@ backend with a zero-build-step web UI.
 - **Document upload** — `.txt`, `.md` and `.pdf` (text extraction via `pypdf`)
 - **Structured LLM analysis** — Claude is prompted to return strict JSON, which
   is validated against a Pydantic schema before anything is stored or returned
+- **Grounded field extraction** — ask for specific fields and get each value with
+  a supporting quote that code has checked against the document
 - **History** — every analysis is persisted to SQLite and browsable via the API
   and the UI
 - **Resilient Claude integration** — typed error hierarchy, retry with
-  exponential backoff + jitter for rate limits / timeouts / 5xx, fail-fast for
-  client errors
+  exponential backoff + jitter for rate limits / timeouts / 5xx, one corrective
+  retry when the output is invalid, fail-fast for client errors
 - **Clean testability** — the LLM client sits behind a `Protocol`; the whole
   test suite runs with fakes, no API key or network required
 - **Tooling** — `ruff` (lint), `mypy --strict` (types), `pytest` (tests),
@@ -33,7 +35,9 @@ backend with a zero-build-step web UI.
         │
         ├── app/parsing.py      — .txt/.md/.pdf → plain text (pypdf)
         │
-        ├── app/analyzer.py     — DocumentAnalyzer protocol
+        ├── app/extraction.py   — checks evidence quotes against the document
+        │
+        ├── app/analyzer.py     — DocumentAnalyzer and FieldExtractor protocols
         │        │
         │        └── ClaudeAnalyzer ──► Anthropic SDK ──► Claude API
         │             (prompt, JSON parsing, retries/backoff, error mapping)
@@ -105,6 +109,7 @@ docker run --rm -p 8000:8000 -e ANTHROPIC_API_KEY=sk-ant-... ai-doc-insights
 | Method   | Path                     | Description                                        |
 | -------- | ------------------------ | -------------------------------------------------- |
 | `POST`   | `/api/analyze`           | Multipart upload (`file`); returns the analysis    |
+| `POST`   | `/api/extract`           | Multipart upload (`file`, `fields`); returns checked fields |
 | `GET`    | `/api/history`           | List past analyses (newest first, light summaries) |
 | `GET`    | `/api/history/{id}`      | Full stored analysis                               |
 | `DELETE` | `/api/history/{id}`      | Delete a stored analysis                           |
@@ -133,8 +138,53 @@ curl -F "file=@meeting-notes.txt" http://127.0.0.1:8000/api/analyze
 ```
 
 Error mapping: `415` unsupported file type · `413` file/document too large ·
-`422` unparseable/empty document · `429` upstream rate limit · `502` bad model
+`422` unparseable/empty document or invalid field spec · `429` upstream rate limit · `502` bad model
 response · `503` analyzer unavailable/not configured.
+
+### Extracting specific fields
+
+`POST /api/extract` takes a document and a JSON list of 1–30 fields, each with a
+`name` and a plain-language `description`:
+
+```bash
+curl -F "file=@visit.txt" \
+     -F 'fields=[{"name": "diagnosis", "description": "Main diagnosis"},
+                 {"name": "allergies", "description": "Known allergies"}]' \
+     http://127.0.0.1:8000/api/extract
+```
+
+```json
+{
+  "filename": "visit.txt",
+  "char_count": 612,
+  "fields": [
+    {
+      "name": "diagnosis",
+      "value": "Essential hypertension",
+      "evidence": "Assessment: Essential hypertension",
+      "status": "verified"
+    },
+    { "name": "allergies", "value": null, "evidence": null, "status": "unverified" }
+  ]
+}
+```
+
+**How verification works.** The model must back every value with a quote copied
+from the document. Code, not the model, then searches for that quote in the
+extracted text, ignoring case and whitespace. If the quote is there, the field is
+`verified`. A value with a missing or invented quote is still returned, but marked
+`unverified` so a person can review it. A quote may not cut a word or number in
+half, so `5 mg` does not match `25 mg`. A `null` value is always `unverified`: no
+quote can prove that something is absent.
+
+**What it does not prove.**
+
+- `verified` means the quote exists, not that the value was read correctly from
+  it. A model can quote a real sentence and still pick the wrong number.
+- Scanned PDFs contain images, not text. There is no OCR, so a fully scanned PDF
+  is rejected with `422`.
+
+Extraction results are not saved to the history.
 
 ## Screenshot
 
@@ -151,10 +201,27 @@ ruff check .    # lint
 mypy            # strict type check (app/)
 ```
 
+### Extraction eval
+
+`eval/` holds three short, fictional clinic-style reports with expected answers.
+The script runs the same code as `/api/extract` against the real API and prints
+the accuracy per field and the share of returned values that were verified:
+
+```bash
+python eval/run_eval.py
+```
+
+It needs `ANTHROPIC_API_KEY` (without it, it only prints instructions), makes one
+call per report plus any retries, and is not part of CI. Three reports are enough
+to catch an obvious regression, not to estimate real-world accuracy.
+
+### What the tests cover
+
 Covered: request validation (bad file type, oversized file, empty/corrupt
 documents), text extraction (UTF-8/Latin-1 text, real generated PDFs), the
-Claude wrapper (JSON/schema validation, refusal and truncation handling, retry
-and backoff behavior for 429/5xx/connection errors, fail-fast on 4xx), SQLite
+Claude wrapper (JSON/schema validation and the corrective retry, refusal and
+truncation handling, retry and backoff behavior for 429/5xx/connection errors,
+fail-fast on 4xx), quote verification including invented quotes, SQLite
 persistence, and every API endpoint's success and failure paths.
 
 ## Why this design
@@ -166,8 +233,8 @@ persistence, and every API endpoint's success and failure paths.
   touching the web layer.
 - **Validate the model's output, don't trust it.** LLM output is treated like
   any other untrusted input: parsed as JSON and validated against a Pydantic
-  schema. A malformed reply becomes a clean `502`, never a corrupted database
-  row.
+  schema. A malformed reply gets one retry that shows the model the exact error;
+  if that fails too, it becomes a clean `502`, never a corrupted database row.
 - **Typed error hierarchy at the boundary.** SDK exceptions are translated into
   a small set of domain errors (`RateLimit`, `Unavailable`, `Response`,
   `Configuration`), so HTTP mapping lives in one place and retry policy
