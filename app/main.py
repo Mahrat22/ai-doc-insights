@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 import app as app_package
-from app.analyzer import ClaudeAnalyzer, DocumentAnalyzer
+from app.analyzer import ClaudeAnalyzer, DocumentAnalyzer, FieldExtractor
 from app.config import Settings
 from app.routes import router
 from app.storage import AnalysisStore
@@ -20,12 +20,13 @@ def create_app(
     settings: Settings | None = None,
     *,
     analyzer: DocumentAnalyzer | None = None,
+    extractor: FieldExtractor | None = None,
     store: AnalysisStore | None = None,
 ) -> FastAPI:
     """Build the FastAPI application.
 
-    `analyzer` and `store` are injectable so tests can supply fakes; when
-    omitted, production implementations are created from `settings`.
+    `analyzer`, `extractor` and `store` are injectable so tests can supply fakes;
+    when omitted, production implementations are created from `settings`.
     """
     settings = settings or Settings.from_env()
 
@@ -39,7 +40,9 @@ def create_app(
     )
 
     application.state.settings = settings
-    application.state.analyzer = analyzer or ClaudeAnalyzer(model=settings.model)
+    claude = ClaudeAnalyzer(model=settings.model)  # connects only when first used
+    application.state.analyzer = analyzer or claude
+    application.state.extractor = extractor or claude
     application.state.store = store or AnalysisStore(settings.db_path)
 
     application.include_router(router)

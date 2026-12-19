@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
+from pydantic import ValidationError
 
 import app as app_package
 from app.analyzer import (
@@ -13,23 +14,56 @@ from app.analyzer import (
     AnalyzerRateLimitError,
     AnalyzerUnavailableError,
     DocumentAnalyzer,
+    FieldExtractor,
 )
 from app.config import Settings
-from app.dependencies import get_analyzer, get_settings, get_store
+from app.dependencies import get_analyzer, get_extractor, get_settings, get_store
+from app.extraction import extract_verified_fields
 from app.parsing import (
     DocumentParsingError,
     UnsupportedFileTypeError,
     extract_text,
 )
-from app.schemas import AnalysisRecord, AnalysisSummary, ErrorResponse, HealthResponse
+from app.schemas import (
+    AnalysisRecord,
+    AnalysisSummary,
+    ErrorResponse,
+    ExtractionResponse,
+    FieldSpec,
+    FieldSpecList,
+    HealthResponse,
+)
 from app.storage import AnalysisStore
 
 router = APIRouter(prefix="/api", tags=["analysis"])
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 AnalyzerDep = Annotated[DocumentAnalyzer, Depends(get_analyzer)]
+ExtractorDep = Annotated[FieldExtractor, Depends(get_extractor)]
 StoreDep = Annotated[AnalysisStore, Depends(get_store)]
 
+
+def parse_field_specs(
+    fields: Annotated[
+        str,
+        Form(description='JSON list: [{"name": "diagnosis", "description": "Main diagnosis"}]'),
+    ],
+) -> list[FieldSpec]:
+    """Parse the `fields` form value; multipart forms carry it as a JSON string."""
+    try:
+        return FieldSpecList.model_validate_json(fields).root
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in error['loc']) or 'fields'}: {error['msg']}"
+            for error in exc.errors()
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Invalid field spec: {problems}",
+        ) from exc
+
+
+FieldSpecsDep = Annotated[list[FieldSpec], Depends(parse_field_specs)]
 
 DOCUMENT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     413: {"model": ErrorResponse, "description": "File or document too large"},
@@ -114,6 +148,34 @@ def analyze_document(
         raise _upstream_http_error(exc) from exc
 
     return store.save(filename=filename, char_count=len(text), result=result)
+
+
+@router.post(
+    "/extract",
+    response_model=ExtractionResponse,
+    responses={
+        **DOCUMENT_ERROR_RESPONSES,
+        422: {"model": ErrorResponse, "description": "Unreadable document or invalid field spec"},
+    },
+)
+def extract_fields(
+    file: UploadFile,
+    fields: FieldSpecsDep,
+    settings: SettingsDep,
+    extractor: ExtractorDep,
+) -> ExtractionResponse:
+    """Extract the requested fields, each with a quote checked against the document.
+
+    Nothing is stored: the result exists only in this response.
+    """
+    filename, text = _read_document(file, settings)
+
+    try:
+        extracted = extract_verified_fields(extractor, text, filename, fields)
+    except AnalyzerError as exc:
+        raise _upstream_http_error(exc) from exc
+
+    return ExtractionResponse(filename=filename, char_count=len(text), fields=extracted)
 
 
 @router.get("/history", response_model=list[AnalysisSummary])
