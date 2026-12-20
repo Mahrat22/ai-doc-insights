@@ -186,10 +186,6 @@ quote can prove that something is absent.
 
 Extraction results are not saved to the history.
 
-## Screenshot
-
-> _Screenshot of the upload UI and analysis cards goes here._
-
 ## Testing
 
 The test suite needs **no API key and no network** — the Claude integration is
