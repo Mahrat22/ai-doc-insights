@@ -61,3 +61,7 @@ disallow_untyped_calls = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+filterwarnings = [
+    # Raised by FastAPI's own TestClient import; matched by text so nothing else is hidden.
+    'ignore:Using `httpx` with `starlette.testclient` is deprecated',
+]
